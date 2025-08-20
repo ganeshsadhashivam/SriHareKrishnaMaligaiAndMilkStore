@@ -1,0 +1,33 @@
+{
+  "name": "@sriharekrishnamaligaiandmilkstore/inventory-service",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+  "targets": {
+    "serve": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/inventory-service",
+        "command": "tsx watch --tsconfig tsconfig.app.json src/main.ts"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/inventory-service",
+        "command": "tsc -p tsconfig.app.json"
+      },
+      "outputs": ["{workspaceRoot}/apps/inventory-service/dist"]
+    },
+    "test": {
+      "options": { "passWithNoTests": true }
+    }
+  }
+}
+  ,
+  "dependencies": {}
+}
+
+
+
+

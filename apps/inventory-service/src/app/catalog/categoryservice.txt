@@ -1,0 +1,45 @@
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { slugify } from './utils/slug.util';
+
+@Injectable()
+export class CategoryService {
+  constructor(private prisma: PrismaService) {}
+
+  list() {
+    return this.prisma.category.findMany({
+      orderBy: { name: 'asc' },
+      include: { subCategories: true },
+    });
+  }
+
+  get(id: string) {
+    return this.prisma.category.findUnique({
+      where: { id },
+      include: { subCategories: true },
+    });
+  }
+
+  async create(dto: { name: string; slug?: string; parentId?: string }) {
+    const slug = dto.slug?.trim() || slugify(dto.name);
+    return this.prisma.category.create({
+      data: { name: dto.name, slug, parentId: dto.parentId || null },
+    });
+  }
+
+  async update(
+    id: string,
+    dto: { name?: string; slug?: string; parentId?: string | null }
+  ) {
+    const data: Prisma.CategoryUpdateInput = {};
+    if (dto.name) data.name = dto.name;
+    if (dto.slug) data.slug = dto.slug;
+    if (dto.parentId !== undefined) data.parentId = dto.parentId;
+    return this.prisma.category.update({ where: { id }, data });
+  }
+
+  delete(id: string) {
+    return this.prisma.category.delete({ where: { id } });
+  }
+}

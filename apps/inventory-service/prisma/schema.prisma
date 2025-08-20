@@ -1,0 +1,400 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+//generator client {
+//  provider = "prisma-client-js"
+//  output   = "../generated/prisma"
+//}
+
+//datasource db {
+// provider = "postgresql"
+// url      = env("DATABASE_URL")
+//}
+
+// prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+  // generate into a workspace-visible path (optional):
+  // output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ================= Enums =================
+
+enum ProductType {
+  STANDARD // single-SKU item (threads, paints can start here)
+  VARIANT // apparel (size/color), multi-option products
+}
+
+enum TrackType {
+  NONE // no special tracking
+  LOT // batch/expiry-based (milk, perishable)
+  SERIAL // unique serial/IMEI (some electrical, tools)
+  WEIGHT // sold by weight (gold/silver ornaments)
+}
+
+enum InventoryTxnType {
+  IN // purchase, customer returns, adjust up
+  OUT // sale, damage, return to vendor, adjust down
+  ADJUST_IN
+  ADJUST_OUT
+}
+
+enum PriceType {
+  RETAIL
+  WHOLESALE
+}
+
+// ================= Core Masters =================
+
+model Shop {
+  id       String  @id @default(uuid())
+  code     String  @unique
+  name     String
+  address  String?
+  phone    String?
+  isActive Boolean @default(true)
+
+  stock        Stock[]
+  lots         ProductLot[]
+  serials      ProductSerial[]
+  prices       ProductPrice[]
+  products     ProductShop[]
+  vendors      Vendor[]
+  transactions InventoryTransaction[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ---- Two-level taxonomy: Category -> SubCategory ----
+
+model Category {
+  id   String @id @default(uuid())
+  name String
+  slug String @unique
+
+  // Self-nesting
+  parentId String?
+  parent   Category?  @relation("CategoryChildren", fields: [parentId], references: [id])
+  children Category[] @relation("CategoryChildren")
+
+  // Attributes & products
+  attributes ProductAttributeDef[]
+  products   Product[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([name])
+  @@index([parentId])
+  @@index([slug])
+}
+
+model Brand {
+  id        String   @id @default(uuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  products Product[]
+}
+
+model Vendor {
+  id        String  @id @default(uuid())
+  name      String
+  phone     String?
+  email     String?
+  gstNumber String?
+  isActive  Boolean @default(true)
+
+  shopId String?
+  shop   Shop?   @relation(fields: [shopId], references: [id])
+
+  products Product[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ================= Product & Variants =================
+
+// Base product
+model Product {
+  id        String      @id @default(uuid())
+  type      ProductType @default(STANDARD)
+  trackType TrackType   @default(NONE)
+
+  sku         String  @unique
+  name        String
+  description String?
+  unit        String // canonical unit (e.g., "pc", "kg", "ltr")
+  barcode     String? @unique
+
+  // Category hierarchy
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  // Brand / Vendor
+  brandId  String?
+  brand    Brand?  @relation(fields: [brandId], references: [id])
+  vendorId String?
+  vendor   Vendor? @relation(fields: [vendorId], references: [id])
+
+  // Base pricing (can be overridden by ProductPrice per shop/variant/type)
+  mrp          Decimal  @db.Decimal(10, 2)
+  sellingPrice Decimal  @db.Decimal(10, 2)
+  costPrice    Decimal  @db.Decimal(10, 2)
+  gstRate      Decimal  @db.Decimal(5, 2)
+  discount     Decimal? @db.Decimal(10, 2)
+
+  // Inventory policy
+  minStock     Int  @default(0)
+  maxStock     Int?
+  reorderLevel Int?
+
+  // Presentation
+  imageUrl   String?
+  tags       String[]
+  isFeatured Boolean  @default(false)
+  isActive   Boolean  @default(true)
+
+  // Audit
+  hsnCode   String? // useful for GST reports
+  createdBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  variants        ProductVariant[]
+  unitConversions UnitConversion[]
+  attributes      ProductAttributeValue[] // attribute values at product level (e.g. purity for jewelry if no variants)
+  shops           ProductShop[]
+  prices          ProductPrice[]
+  stock           Stock[]
+  lots            ProductLot[]
+  serials         ProductSerial[]
+  transactions    InventoryTransaction[]
+
+  @@index([barcode])
+  @@index([categoryId])
+  @@index([brandId])
+  @@index([vendorId])
+}
+
+model ProductVariant {
+  id        String  @id @default(uuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+
+  // Variant SKU/barcode optional (can also use base SKU + options)
+  sku     String? @unique
+  barcode String? @unique
+
+  // Option snapshot (e.g., {"size":"L","color":"Red"})
+  optionJson Json?
+
+  // Optional variant-level pricing (can fall back to Product + ProductPrice)
+  mrp          Decimal? @db.Decimal(10, 2)
+  sellingPrice Decimal? @db.Decimal(10, 2)
+  costPrice    Decimal? @db.Decimal(10, 2)
+
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  attributes   ProductAttributeValue[] // attribute values at variant level if needed
+  prices       ProductPrice[]
+  stock        Stock[]
+  lots         ProductLot[]
+  serials      ProductSerial[]
+  transactions InventoryTransaction[]
+
+  @@index([productId])
+}
+
+// ================= Units & Conversions =================
+
+model UnitConversion {
+  id        String  @id @default(uuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+
+  fromUnit String // e.g., "kg"
+  toUnit   String // e.g., "g"
+  factor   Decimal @db.Decimal(20, 8) // multiply to convert from -> to
+
+  @@unique([productId, fromUnit, toUnit])
+}
+
+// ================= Attribute System =================
+
+enum AttributeDataType {
+  STRING
+  NUMBER
+  BOOLEAN
+  DATE
+}
+
+model ProductAttributeDef {
+  id         String   @id @default(uuid())
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  name       String
+  code       String // machine code: "size", "color", "purity", "wattage"
+  dataType   AttributeDataType
+  isVariant  Boolean           @default(false) // true if this attribute helps define variants (size/color)
+  isRequired Boolean           @default(false)
+
+  values ProductAttributeValue[]
+
+  @@unique([categoryId, code])
+}
+
+model ProductAttributeValue {
+  id        String              @id @default(uuid())
+  attrDefId String
+  attrDef   ProductAttributeDef @relation(fields: [attrDefId], references: [id])
+
+  productId String?
+  product   Product? @relation(fields: [productId], references: [id])
+
+  variantId String?
+  variant   ProductVariant? @relation(fields: [variantId], references: [id])
+
+  // one of these is used depending on dataType
+  valueString  String?
+  valueNumber  Decimal?  @db.Decimal(20, 8)
+  valueBoolean Boolean?
+  valueDate    DateTime?
+
+  @@index([attrDefId])
+  @@index([productId])
+  @@index([variantId])
+}
+
+// ================= Per-Shop Linking & Pricing =================
+
+model ProductShop {
+  id        String  @id @default(uuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+  shopId    String
+  shop      Shop    @relation(fields: [shopId], references: [id])
+  isEnabled Boolean @default(true)
+  localSku  String? // if a shop uses a different SKU label
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([productId, shopId])
+  @@index([shopId])
+}
+
+model ProductPrice {
+  id        String          @id @default(uuid())
+  productId String
+  product   Product         @relation(fields: [productId], references: [id])
+  variantId String?
+  variant   ProductVariant? @relation(fields: [variantId], references: [id])
+  shopId    String?
+  shop      Shop?           @relation(fields: [shopId], references: [id])
+
+  type  PriceType
+  price Decimal   @db.Decimal(10, 2)
+
+  effectiveFrom DateTime?
+  effectiveTo   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([productId, variantId, shopId, type])
+  @@index([shopId, type])
+}
+
+// ================= Inventory: Stock, Lots, Serials, Transactions =================
+
+model Stock {
+  id        String          @id @default(uuid())
+  productId String
+  product   Product         @relation(fields: [productId], references: [id])
+  variantId String?
+  variant   ProductVariant? @relation(fields: [variantId], references: [id])
+  shopId    String
+  shop      Shop            @relation(fields: [shopId], references: [id])
+
+  quantity Int @default(0)
+
+  @@unique([productId, variantId, shopId])
+  @@index([shopId])
+}
+
+model ProductLot {
+  id        String          @id @default(uuid())
+  productId String
+  product   Product         @relation(fields: [productId], references: [id])
+  variantId String?
+  variant   ProductVariant? @relation(fields: [variantId], references: [id])
+  shopId    String
+  shop      Shop            @relation(fields: [shopId], references: [id])
+
+  batchNo    String?
+  expiryDate DateTime?
+  quantity   Int       @default(0)
+
+  @@index([productId, expiryDate])
+  @@index([shopId, productId])
+}
+
+model ProductSerial {
+  id        String          @id @default(uuid())
+  serialNo  String          @unique
+  productId String
+  product   Product         @relation(fields: [productId], references: [id])
+  variantId String?
+  variant   ProductVariant? @relation(fields: [variantId], references: [id])
+  shopId    String
+  shop      Shop            @relation(fields: [shopId], references: [id])
+
+  isAvailable Boolean @default(true) // false after sale
+  remarks     String?
+
+  @@index([productId, shopId])
+  @@index([variantId])
+}
+
+model InventoryTransaction {
+  id        String          @id @default(uuid())
+  productId String
+  product   Product         @relation(fields: [productId], references: [id])
+  variantId String?
+  variant   ProductVariant? @relation(fields: [variantId], references: [id])
+  shopId    String?
+  shop      Shop?           @relation(fields: [shopId], references: [id])
+
+  type       InventoryTxnType
+  quantity   Int
+  unitPrice  Decimal?         @db.Decimal(10, 2) // cost for IN, selling for OUT
+  batchNo    String?
+  expiryDate DateTime?
+  serialNo   String? // if SERIAL tracking
+  remarks    String?
+
+  refType   String? // e.g. 'PO','SALE','RETURN'
+  refId     String? // external id to join to order/invoice tables
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@index([productId, createdAt])
+  @@index([shopId, createdAt])
+  @@index([type, createdAt])
+}

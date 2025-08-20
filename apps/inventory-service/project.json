@@ -1,0 +1,42 @@
+{
+  "name": "inventory-service",
+  "root": "apps/inventory-service",
+  "sourceRoot": "apps/inventory-service/src",
+  "projectType": "application",
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/inventory-service",
+        "command": "tsc -p tsconfig.app.json"
+      },
+      "outputs": ["{projectRoot}/dist"]
+    },
+    "serve": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "cwd": "apps/inventory-service",
+        "command": "node dist/main.js"
+      }
+    },
+    "prisma-generate": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npx prisma generate --schema=apps/inventory-service/prisma/schema.prisma"
+      }
+    },
+    "prisma-migrate-dev": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npx prisma migrate dev --schema=apps/inventory-service/prisma/schema.prisma"
+      }
+    },
+    "prisma-studio": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npx prisma studio --schema=apps/inventory-service/prisma/schema.prisma"
+      }
+    }
+  }
+}
